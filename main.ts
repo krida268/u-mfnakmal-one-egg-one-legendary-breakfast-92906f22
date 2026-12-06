@@ -1,8 +1,70 @@
-import { copyFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-mkdirSync(outDir, { recursive: true });
-copyFileSync(join(here, "entry.png"), join(outDir, "entry.png"));
+import { deflateSync } from "node:zlib"; import { mkdirSync, writeFileSync } from "node:fs";
+const W = 1024, H = 1024, buf = new Uint8ClampedArray(W * H * 4);
+let dawnSeed = 20261206;
+function rnd() { dawnSeed |= 0; dawnSeed = dawnSeed + 0x6D2B79F5 | 0; let t = Math.imul(dawnSeed ^ dawnSeed >>> 15, 1 | dawnSeed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+function hsh(x, y) { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); }
+function vn(x, y) { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), a = hsh(xi, yi), b = hsh(xi + 1, yi), c = hsh(xi, yi + 1), d = hsh(xi + 1, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; }
+function fb(x, y) { return vn(x, y) * 0.55 + vn(x * 2.13, y * 2.13) * 0.3 + vn(x * 4.31, y * 4.31) * 0.15; }
+function px(x, y, r, g, b, a) { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= W || y >= H || a <= 0) return; const i = (y * W + x) * 4; buf[i] += (r - buf[i]) * a; buf[i + 1] += (g - buf[i + 1]) * a; buf[i + 2] += (b - buf[i + 2]) * a; buf[i + 3] = 255; }
+function disc(cx, cy, rad, r, g, b, a, soft) { const s = soft || 0; for (let y = Math.floor(cy - rad); y <= cy + rad; y++) for (let x = Math.floor(cx - rad); x <= cx + rad; x++) { const d = Math.hypot(x - cx, y - cy); if (d > rad) continue; px(x, y, r, g, b, a * (s ? Math.min(1, (rad - d) / s) : 1)); } }
+function ell(cx, cy, rx, ry, r, g, b, a, soft) { const s = soft || 0; for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) { const dx = (x - cx) / rx, dy = (y - cy) / ry, d = dx * dx + dy * dy; if (d > 1) continue; px(x, y, r, g, b, a * (s ? Math.min(1, (1 - Math.sqrt(d)) * Math.min(rx, ry) / s) : 1)); } }
+function stamp(cx, cy, rx, ry, rot, r, g, b, a) { const c = Math.cos(rot), s = Math.sin(rot), R = Math.max(rx, ry) + 1; for (let y = Math.floor(cy - R); y <= cy + R; y++) for (let x = Math.floor(cx - R); x <= cx + R; x++) { const dx = x - cx, dy = y - cy, u = dx * c + dy * s, v = -dx * s + dy * c, d = u * u / (rx * rx) + v * v / (ry * ry); if (d > 1) continue; px(x, y, r, g, b, a * (1 - d * 0.3)); } }
+function mix3(c1, c2, t) { return [c1[0] + (c2[0] - c1[0]) * t, c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t]; }
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const t = y / H; const c = mix3([64, 42, 26], [36, 22, 14], t); const g = fb(x * 0.008, y * 0.11); const seam = Math.abs(((y + 40) % 186) - 3) < 2 ? 0.55 : 1; const glow = Math.exp(-(((x - 230) * (x - 230)) / 260000 + ((y - 90) * (y - 90)) / 190000)); const vg = 1 - 0.34 * Math.pow(Math.hypot(x - 512, y - 512) / 724, 2); const m = (0.82 + g * 0.36) * seam * vg; px(x, y, Math.min(255, c[0] * m + 255 * glow * 0.3), Math.min(255, c[1] * m + 176 * glow * 0.3), Math.min(255, c[2] * m + 92 * glow * 0.3), 1); }
+disc(96, 66, 212, 26, 24, 26, 1, 2); disc(96, 66, 197, 39, 37, 39, 1, 2); ell(96, 66, 150, 118, 54, 52, 54, 0.5, 30);
+for (let i = 0; i < 42; i++) { const a2 = 0.35 + i * 0.03; disc(96 + Math.cos(a2) * 204, 66 + Math.sin(a2) * 204, 3, 124, 120, 114, 0.5, 3); }
+ell(530, 522, 404, 388, 10, 6, 4, 0.5, 46);
+ell(512, 492, 396, 380, 224, 212, 190, 1, 2); ell(512, 490, 384, 368, 238, 230, 212, 1, 2); ell(512, 494, 336, 320, 246, 240, 226, 1, 3); ell(512, 500, 318, 302, 240, 232, 214, 1, 4);
+for (let i = 0; i < 60; i++) { const a2 = Math.PI * 0.72 + i * 0.012; disc(512 + Math.cos(a2) * 388, 492 + Math.sin(a2) * 372, 4, 255, 250, 236, 0.35, 4); }
+for (let i = 0; i < 220; i++) { const a2 = rnd() * Math.PI * 2, rr = 338 + rnd() * 44; disc(512 + Math.cos(a2) * rr, 492 + Math.sin(a2) * rr * 0.96, 1.5, 150, 128, 100, 0.14, 1); }
+ell(512, 512, 306, 280, 186, 128, 56, 1, 3); ell(512, 566, 296, 224, 120, 74, 30, 0.22, 30); ell(466, 440, 240, 180, 255, 222, 150, 0.16, 40);
+const grainCols = [[232, 186, 96], [214, 158, 70], [240, 205, 120], [188, 128, 52], [250, 226, 160], [172, 112, 46], [226, 172, 84]];
+for (let i = 0; i < 3000; i++) { const a2 = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()); const gx = 512 + Math.cos(a2) * rr * 296, gy = 512 + Math.sin(a2) * rr * 270; const c = grainCols[(rnd() * grainCols.length) | 0]; stamp(gx, gy, 6 + rnd() * 5, 2.4 + rnd() * 1.4, rnd() * Math.PI, c[0], c[1], c[2], 0.92); }
+for (let i = 0; i < 260; i++) { const a2 = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()); stamp(512 + Math.cos(a2) * rr * 290, 512 + Math.sin(a2) * rr * 264, 3.4, 1.4, rnd() * Math.PI, 255, 236, 180, 0.4); }
+for (let i = 0; i < 1300; i++) { const a2 = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()); const c = grainCols[(rnd() * 3) | 0]; stamp(512 + Math.cos(a2) * rr * 294, 512 + Math.sin(a2) * rr * 268, 5.4 + rnd() * 3.6, 2 + rnd() * 1.1, rnd() * Math.PI, Math.min(255, c[0] + 26), Math.min(255, c[1] + 24), Math.min(255, c[2] + 20), 0.75); }
+for (let k = 0; k < 5; k++) { const y0 = 452 + k * 30; for (let i = 0; i <= 40; i++) { const t = i / 40; const x = 330 + t * 370; const y = y0 + Math.sin(t * 9 + k * 2) * 10 + (t - 0.5) * (t - 0.5) * 36; disc(x, y, 3.2, 66, 36, 16, 0.5, 2); } }
+ell(508, 478, 190, 158, 90, 52, 20, 0.35, 26);
+const ex = 500, ey = 448;
+for (let y = ey - 180; y < ey + 180; y++) for (let x = ex - 210; x < ex + 210; x++) { const dx = x - ex, dy = (y - ey) / 0.88; const th = Math.atan2(dy, dx); const R = 172 * (1 + 0.15 * Math.sin(3 * th + 1.3) + 0.09 * Math.sin(5 * th + 0.6) + 0.06 * Math.sin(8 * th + 2.1)); const d = Math.hypot(dx, dy) / R; if (d > 1) continue; let c = [250, 246, 236]; const bub = fb(x * 0.07, y * 0.07); if (d > 0.74) { const lt = Math.min(1, (d - 0.74) / 0.26); c = mix3([246, 230, 196], [206, 138, 56], lt * (0.55 + 0.45 * bub)); if (bub > 0.66 && d > 0.88) c = mix3(c, [148, 86, 32], 0.55); if (bub < 0.3 && d > 0.9) c = mix3(c, [232, 178, 102], 0.4); } const sh = 0.94 + 0.06 * Math.sin(th + 2.2); const spec = Math.exp(-(((x - 436) * (x - 436)) / 9800 + ((y - 388) * (y - 388)) / 2300)); px(x, y, Math.min(255, c[0] * sh + spec * 14), Math.min(255, c[1] * sh + spec * 12), Math.min(255, c[2] * sh + spec * 8), 1); }
+stamp(452, 398, 46, 10, -0.5, 255, 255, 250, 0.5); stamp(560, 392, 30, 7, -0.3, 255, 255, 248, 0.35);
+for (let i = 0; i < 90; i++) { const a2 = rnd() * Math.PI * 2; const R = 172 * (1 + 0.15 * Math.sin(3 * a2 + 1.3) + 0.09 * Math.sin(5 * a2 + 0.6) + 0.06 * Math.sin(8 * a2 + 2.1)); const rr = R * (0.9 + rnd() * 0.09); disc(ex + Math.cos(a2) * rr, ey + Math.sin(a2) * rr * 0.88, 2 + rnd() * 3.4, rnd() < 0.5 ? 168 : 196, rnd() < 0.5 ? 104 : 138, 44, 0.75, 1.5); }
+const yx = 508, yy = 436, yr = 94;
+for (let y = yy - yr; y < yy + yr; y++) for (let x = yx - yr; x < yx + yr; x++) { const d = Math.hypot(x - yx, y - yy) / yr; if (d > 1) continue; let c = mix3([255, 178, 34], [236, 120, 6], Math.pow(d, 1.6)); const lite = Math.max(0, 1 - Math.hypot(x - (yx - 30), y - (yy - 34)) / yr); c = mix3(c, [255, 206, 84], lite * 0.45); const rim = d > 0.93 ? 0.9 : 1; px(x, y, c[0] * rim, c[1] * rim, c[2] * rim, 1); }
+disc(yx - 32, yy - 36, 26, 255, 240, 200, 0.75, 20); disc(yx - 44, yy - 48, 8, 255, 252, 240, 0.95, 5);
+ell(676, 624, 66, 32, 120, 66, 16, 0.3, 8);
+for (let i = 0; i <= 52; i++) { const t = i / 52; const x = (1 - t) * (1 - t) * 562 + 2 * (1 - t) * t * 648 + t * t * 670 + Math.sin(t * 7) * 3; const y = (1 - t) * (1 - t) * 484 + 2 * (1 - t) * t * 524 + t * t * 608; const r2 = 25 - 10 * t + Math.sin(t * 9) * 2; disc(x, y, r2, 246, 150, 20, 0.97, 3); disc(x - 5, y - 5, r2 * 0.42, 255, 204, 94, 0.8, 3); }
+for (let i = 0; i <= 30; i++) { const t = i / 30; const x = (1 - t) * (1 - t) * 574 + 2 * (1 - t) * t * 624 + t * t * 636; const y = (1 - t) * (1 - t) * 496 + 2 * (1 - t) * t * 548 + t * t * 596; disc(x, y, 8 - 3 * t, 248, 158, 26, 0.95, 2); }
+ell(674, 616, 64, 30, 246, 150, 20, 0.96, 4); ell(646, 628, 34, 16, 246, 150, 20, 0.94, 4); ell(706, 606, 26, 12, 246, 150, 20, 0.92, 4); ell(660, 608, 36, 14, 255, 206, 98, 0.75, 6); disc(722, 630, 7, 246, 150, 20, 0.9, 2); disc(628, 642, 5.4, 246, 150, 20, 0.9, 2);
+function ricePt() { for (;;) { const a2 = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()); const x = 512 + Math.cos(a2) * rr * 292, y = 512 + Math.sin(a2) * rr * 266; if (Math.hypot(x - 500, (y - 448) / 0.88) < 188) continue; if (Math.hypot(x - 672, y - 618) < 70) continue; return [x, y]; } }
+for (let i = 0; i < 130; i++) { const p = ricePt(); const sc = rnd() < 0.5 ? [148, 90, 38] : [184, 124, 58]; stamp(p[0], p[1], 10 + rnd() * 5, 3.1, rnd() * Math.PI, sc[0], sc[1], sc[2], 0.97); }
+for (let i = 0; i < 46; i++) { const p = ricePt(); disc(p[0], p[1], 6.4, 66, 142, 56, 0.97, 1); disc(p[0], p[1], 3, 198, 228, 154, 0.97, 1); }
+for (let i = 0; i < 18; i++) { const p = ricePt(); disc(p[0], p[1], 9.5, 196, 42, 28, 0.97, 1); disc(p[0], p[1], 6, 230, 100, 64, 0.97, 1); disc(p[0] - 2, p[1] - 1.2, 1.5, 250, 226, 170, 1, 1); disc(p[0] + 2.2, p[1] + 1.6, 1.4, 250, 226, 170, 1, 1); }
+for (let i = 0; i < 56; i++) { const p = ricePt(); stamp(p[0], p[1], 4.6, 4.6, rnd() * Math.PI, 234, 128, 46, 0.95); }
+for (let i = 0; i < 12; i++) { const a2 = rnd() * Math.PI * 2; disc(ex + Math.cos(a2) * 158, ey + Math.sin(a2) * 138, 5, 70, 146, 60, 0.9, 1); disc(ex + Math.cos(a2) * 158, ey + Math.sin(a2) * 138, 2.2, 196, 226, 152, 0.9, 1); }
+function cucumber(cx, cy, r2) { disc(cx, cy + 3, r2, 20, 40, 16, 0.35, 4); disc(cx, cy, r2, 46, 104, 44, 1, 1); disc(cx, cy, r2 * 0.82, 138, 188, 104, 1, 1); disc(cx, cy, r2 * 0.6, 206, 232, 168, 1, 1); for (let i = 0; i < 6; i++) { const a2 = i * 1.05 + 0.4; disc(cx + Math.cos(a2) * r2 * 0.34, cy + Math.sin(a2) * r2 * 0.34, 2.2, 240, 246, 210, 0.9, 1); } }
+cucumber(238, 652, 36); cucumber(282, 676, 32); cucumber(252, 706, 30);
+function tomato(cx, cy, r2) { disc(cx, cy + 3, r2, 60, 16, 10, 0.35, 4); disc(cx, cy, r2, 206, 52, 34, 1, 1); disc(cx, cy, r2 * 0.78, 228, 86, 54, 1, 1); for (let i = 0; i < 5; i++) { const a2 = i * 1.26; stamp(cx + Math.cos(a2) * r2 * 0.4, cy + Math.sin(a2) * r2 * 0.4, r2 * 0.3, r2 * 0.16, a2, 240, 120, 84, 0.8); } disc(cx, cy, 3.4, 246, 170, 120, 0.9, 1); }
+tomato(786, 640, 34); tomato(824, 678, 28);
+(function () { const cx = 748, cy = 292; disc(cx, cy + 9, 88, 40, 26, 14, 0.32, 8); for (let y = cy - 94; y < cy + 94; y++) for (let x = cx - 94; x < cx + 94; x++) { const dx = x - cx, dy = y - cy; const th = Math.atan2(dy, dx); const R = 80 + 12 * Math.sin(9 * th + 1) + 6 * Math.sin(17 * th); const d = Math.hypot(dx, dy) / R; if (d > 1) continue; const bump = fb(x * 0.05, y * 0.05); let c = mix3([250, 232, 202], [242, 198, 162], bump * 0.75); if (bump > 0.66) c = mix3(c, [234, 164, 132], 0.55); const crease = Math.abs(Math.sin(th * 4.5 + 0.6)); if (crease < 0.14 && d > 0.25) c = mix3(c, [226, 182, 142], 0.5); const sh = 0.9 + 0.1 * Math.sin(th + 2) + (d > 0.92 ? -0.08 : 0); px(x, y, c[0] * sh, c[1] * sh, c[2] * sh, 1); } disc(cx - 24, cy - 28, 20, 255, 246, 226, 0.5, 12); })();
+(function () { const cx = 292, cy = 306; disc(cx, cy + 4, 40, 30, 50, 20, 0.3, 4); for (let y = cy - 42; y < cy + 42; y++) for (let x = cx - 42; x < cx + 42; x++) { const dx = x - cx, dy = y - cy; if (dy > 6) continue; const d = Math.hypot(dx, dy); if (d > 40) continue; let c = d > 34 ? [66, 140, 52] : [214, 236, 160]; const seg = Math.abs(Math.sin(Math.atan2(dy, dx) * 3)); if (d <= 34 && seg < 0.16) c = [240, 248, 210]; px(x, y, c[0], c[1], c[2], 1); } })();
+ell(838, 772, 66, 52, 16, 10, 8, 0.4, 8); ell(836, 764, 62, 48, 44, 36, 34, 1, 2); ell(836, 762, 52, 40, 178, 36, 22, 1, 2); ell(822, 750, 26, 14, 232, 96, 52, 0.8, 5);
+for (let i = 0; i < 14; i++) disc(836 + (rnd() - 0.5) * 70, 762 + (rnd() - 0.5) * 46, 2.4, 250, 190, 90, 0.8, 1);
+for (let i = 0; i < 22; i++) { const x = 180 + rnd() * 660, y = 886 + rnd() * 16; stamp(x, y, 6, 2.4, rnd() * Math.PI, 226, 182, 96, 0.85); }
+stamp(196, 822, 44, 9, 0.5, 200, 44, 28, 0.95); disc(158, 806, 7, 64, 128, 48, 1, 2);
+stamp(830, 180, 40, 8, -0.4, 200, 44, 28, 0.9); disc(864, 168, 6, 64, 128, 48, 1, 2);
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const g = Math.exp(-(((x - 250) * (x - 250)) / 300000 + ((y - 140) * (y - 140)) / 220000)); if (g > 0.02) px(x, y, 255, 196, 110, g * 0.16); }
+function steam(x0, y0, phase, hgt) { for (let i = 0; i <= 34; i++) { const t = i / 34; const x = x0 + Math.sin(t * 5.2 + phase) * 26 * t; const y = y0 - t * hgt; disc(x, y, 9 + t * 30, 255, 250, 240, 0.16 * (1 - t * 0.5), 14 + t * 22); } }
+steam(462, 372, 0.6, 220); steam(536, 360, 2.4, 250); steam(604, 384, 4.1, 200);
+const GL = { A: [14, 17, 17, 31, 17, 17, 17], C: [14, 17, 16, 16, 16, 17, 14], D: [28, 18, 17, 17, 17, 18, 28], E: [31, 16, 16, 30, 16, 16, 31], F: [31, 16, 16, 30, 16, 16, 16], G: [14, 17, 16, 23, 17, 17, 15], H: [17, 17, 17, 31, 17, 17, 17], I: [14, 4, 4, 4, 4, 4, 14], M: [17, 27, 21, 21, 17, 17, 17], N: [17, 25, 21, 19, 17, 17, 17], O: [14, 17, 17, 17, 17, 17, 14], R: [30, 17, 17, 30, 20, 18, 17], S: [15, 16, 16, 14, 1, 1, 30], T: [31, 4, 4, 4, 4, 4, 4], U: [17, 17, 17, 17, 17, 17, 14], W: [17, 17, 17, 21, 21, 27, 17], Y: [17, 17, 10, 4, 4, 4, 4], "'": [4, 4, 8, 0, 0, 0, 0], "-": [0, 0, 0, 14, 0, 0, 0], " ": [0, 0, 0, 0, 0, 0, 0] };
+function caption(txt, cy, sc, r, g, b) { const wdt = txt.length * (5 * sc + sc * 1.4); for (let pass = 0; pass < 2; pass++) { let x = (W - wdt) / 2; for (const ch of txt) { const gl = GL[ch] || GL[" "]; for (let row = 0; row < 7; row++) for (let col = 0; col < 5; col++) { if (((gl[row] >> (4 - col)) & 1) === 1) { for (let yy = 0; yy < sc; yy++) for (let xx = 0; xx < sc; xx++) { if (pass === 0) px(x + col * sc + xx + 2, cy + row * sc + yy + 2, 10, 6, 3, 0.55); else px(x + col * sc + xx, cy + row * sc + yy, r, g, b, 0.95); } } } x += 5 * sc + sc * 1.4; } } }
+caption("THE MORNING THE EGG WAS ENOUGH", 912, 4, 248, 234, 202);
+caption("ONE EGG - YESTERDAY'S RICE - DAWN", 956, 3, 232, 214, 176);
+for (let i = 0; i < buf.length; i += 4) { for (let k = 0; k < 3; k++) buf[i + k] = Math.min(255, Math.round(buf[i + k] / 5) * 5); }
+const raw = Buffer.alloc(H * (1 + W * 4));
+for (let y = 0; y < H; y++) { raw[y * (1 + W * 4)] = 0; Buffer.from(buf.buffer, y * W * 4, W * 4).copy(raw, y * (1 + W * 4) + 1); }
+const crcTable = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function chunk(type, data) { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type, "ascii"), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, crc]); }
+const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 6;
+const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
+const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output"; mkdirSync(outDir, { recursive: true }); writeFileSync(outDir + "/entry.png", png);
