@@ -1,363 +1,419 @@
-import { deflateSync as pagiZip } from "node:zlib";
-import { mkdirSync as pagiMk, writeFileSync as pagiWr } from "node:fs";
+import { createRequire as mkReqSunrise } from "node:module";
+const reqSunrise = mkReqSunrise(import.meta.url);
+const { mkdirSync: mkDirSunrise, writeFileSync: wrFileSunrise } = reqSunrise("node:fs");
+const { deflateSync: deflateSunrise } = reqSunrise("node:zlib");
 
-const SS = 2048;
-const OUT = 1024;
-const buf = new Uint8ClampedArray(SS * SS * 4);
+// ---- canvas ----
+const W = 1024;
+const H = 1024;
+const fb = new Uint8ClampedArray(W * H * 4);
 
-let seed = 20261206;
-function rnd(): number {
-  seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-}
-function rr(a: number, b: number): number { return a + rnd() * (b - a); }
+type Rgb = [number, number, number];
 
-type RGB = [number, number, number];
-function px(x: number, y: number, c: RGB, a = 1): void {
-  const ix = x | 0, iy = y | 0;
-  if (ix < 0 || iy < 0 || ix >= SS || iy >= SS) return;
-  const i = (iy * SS + ix) * 4;
-  if (a >= 1) { buf[i] = c[0]; buf[i + 1] = c[1]; buf[i + 2] = c[2]; buf[i + 3] = 255; return; }
-  buf[i] = buf[i] * (1 - a) + c[0] * a;
-  buf[i + 1] = buf[i + 1] * (1 - a) + c[1] * a;
-  buf[i + 2] = buf[i + 2] * (1 - a) + c[2] * a;
-  buf[i + 3] = 255;
-}
-function mix(a: RGB, b: RGB, t: number): RGB {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-}
-function disc(cx: number, cy: number, r: number, c: RGB, a = 1): void {
-  const x0 = Math.max(0, (cx - r) | 0), x1 = Math.min(SS - 1, (cx + r) | 0);
-  const y0 = Math.max(0, (cy - r) | 0), y1 = Math.min(SS - 1, (cy + r) | 0);
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    const dx = x - cx, dy = y - cy;
-    if (dx * dx + dy * dy <= r * r) px(x, y, c, a);
-  }
-}
-function softDisc(cx: number, cy: number, r: number, c: RGB, aMax: number): void {
-  const x0 = Math.max(0, (cx - r) | 0), x1 = Math.min(SS - 1, (cx + r) | 0);
-  const y0 = Math.max(0, (cy - r) | 0), y1 = Math.min(SS - 1, (cy + r) | 0);
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    const dx = x - cx, dy = y - cy;
-    const d = Math.sqrt(dx * dx + dy * dy) / r;
-    if (d < 1) px(x, y, c, aMax * (1 - d) * (1 - d));
-  }
-}
-function ellipse(cx: number, cy: number, rx: number, ry: number, c: RGB, a = 1): void {
-  const x0 = Math.max(0, (cx - rx) | 0), x1 = Math.min(SS - 1, (cx + rx) | 0);
-  const y0 = Math.max(0, (cy - ry) | 0), y1 = Math.min(SS - 1, (cy + ry) | 0);
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    const dx = (x - cx) / rx, dy = (y - cy) / ry;
-    if (dx * dx + dy * dy <= 1) px(x, y, c, a);
-  }
-}
-function grain(cx: number, cy: number, len: number, wid: number, ang: number, c: RGB): void {
-  const ca = Math.cos(ang), sa = Math.sin(ang);
-  const R = len;
-  const x0 = Math.max(0, (cx - R) | 0), x1 = Math.min(SS - 1, (cx + R) | 0);
-  const y0 = Math.max(0, (cy - R) | 0), y1 = Math.min(SS - 1, (cy + R) | 0);
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    const dx = x - cx, dy = y - cy;
-    const u = (dx * ca + dy * sa) / len, v = (-dx * sa + dy * ca) / wid;
-    if (u * u + v * v <= 1) px(x, y, c, 1);
-  }
+function blendPx(x: number, y: number, r: number, g: number, b: number, a: number): void {
+  if (x < 0 || y < 0 || x >= W || y >= H || a <= 0) return;
+  const i = (y * W + x) * 4;
+  const ia = 1 - a;
+  fb[i] = r * a + fb[i] * ia;
+  fb[i + 1] = g * a + fb[i + 1] * ia;
+  fb[i + 2] = b * a + fb[i + 2] * ia;
+  fb[i + 3] = 255;
 }
 
-const crcTable = new Int32Array(256);
-for (let n = 0; n < 256; n++) {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
-  crcTable[n] = c;
+function lerpN(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }
-function crc32(data: Uint8Array): number {
-  let c = 0xFFFFFFFF;
-  for (let i = 0; i < data.length; i++) c = crcTable[(c ^ data[i]) & 0xFF] ^ (c >>> 8);
-  return (c ^ 0xFFFFFFFF) >>> 0;
-}
-function chunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const dv = new DataView(out.buffer);
-  dv.setUint32(0, data.length);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-  return out;
-}
-function paeth(a: number, b: number, c: number): number {
-  const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
-  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-}
-function encodePng(rgb: Uint8Array, w: number, h: number): Uint8Array {
-  const stride = w * 3;
-  const raw = new Uint8Array(h * (stride + 1));
-  const cand = new Uint8Array(stride);
-  for (let y = 0; y < h; y++) {
-    const row = rgb.subarray(y * stride, (y + 1) * stride);
-    const up = y > 0 ? rgb.subarray((y - 1) * stride, y * stride) : null;
-    let bestF = 0, bestScore = Infinity;
-    let best = new Uint8Array(stride);
-    for (let f = 0; f < 5; f++) {
-      let score = 0;
-      for (let i = 0; i < stride; i++) {
-        const left = i >= 3 ? row[i - 3] : 0;
-        const u = up ? up[i] : 0;
-        const ul = up && i >= 3 ? up[i - 3] : 0;
-        let pred = 0;
-        if (f === 1) pred = left; else if (f === 2) pred = u;
-        else if (f === 3) pred = (left + u) >> 1; else if (f === 4) pred = paeth(left, u, ul);
-        const v = (row[i] - pred) & 0xFF;
-        cand[i] = v;
-        score += v < 128 ? v : 256 - v;
-      }
-      if (score < bestScore) { bestScore = score; bestF = f; best = cand.slice(); }
+
+function gradAt(stops: [number, Rgb][], t: number): Rgb {
+  const tt = Math.max(0, Math.min(1, t));
+  for (let s = 0; s < stops.length - 1; s++) {
+    const [p0, c0] = stops[s];
+    const [p1, c1] = stops[s + 1];
+    if (tt >= p0 && tt <= p1) {
+      const k = p1 === p0 ? 0 : (tt - p0) / (p1 - p0);
+      return [lerpN(c0[0], c1[0], k), lerpN(c0[1], c1[1], k), lerpN(c0[2], c1[2], k)];
     }
-    raw[y * (stride + 1)] = bestF;
-    raw.set(best, y * (stride + 1) + 1);
   }
-  const ihdr = new Uint8Array(13);
-  const dv = new DataView(ihdr.buffer);
-  dv.setUint32(0, w); dv.setUint32(4, h);
-  ihdr[8] = 8; ihdr[9] = 2;
-  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-  const idat = pagiZip(raw, { level: 9 });
-  const parts = [sig, chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", new Uint8Array(0))];
-  let total = 0; for (const p of parts) total += p.length;
-  const out = new Uint8Array(total);
-  let off = 0; for (const p of parts) { out.set(p, off); off += p.length; }
-  return out;
+  return stops[stops.length - 1][1];
 }
 
-const FONT: Record<string, string[]> = {
-  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
-  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+function fillVGrad(y0: number, y1: number, stops: [number, Rgb][]): void {
+  for (let y = y0; y < y1; y++) {
+    const c = gradAt(stops, (y - y0) / Math.max(1, y1 - y0));
+    for (let x = 0; x < W; x++) blendPx(x, y, c[0], c[1], c[2], 1);
+  }
+}
+
+function fillRect(x0: number, y0: number, w: number, h: number, c: Rgb, a = 1): void {
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) blendPx(x, y, c[0], c[1], c[2], a);
+}
+
+function ellipseFill(cx: number, cy: number, rx: number, ry: number, c: Rgb, a = 1): void {
+  const x0 = Math.floor(cx - rx), x1 = Math.ceil(cx + rx);
+  const y0 = Math.floor(cy - ry), y1 = Math.ceil(cy + ry);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const dx = (x - cx) / rx, dy = (y - cy) / ry;
+      if (dx * dx + dy * dy <= 1) blendPx(x, y, c[0], c[1], c[2], a);
+    }
+  }
+}
+
+function ellipseGrad(cx: number, cy: number, rx: number, ry: number, stops: [number, Rgb][]): void {
+  const x0 = Math.floor(cx - rx), x1 = Math.ceil(cx + rx);
+  const y0 = Math.floor(cy - ry), y1 = Math.ceil(cy + ry);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const dx = (x - cx) / rx, dy = (y - cy) / ry;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= 1) {
+        const c = gradAt(stops, Math.sqrt(d2));
+        blendPx(x, y, c[0], c[1], c[2], 1);
+      }
+    }
+  }
+}
+
+function radialGlow(cx: number, cy: number, r: number, c: Rgb, maxA: number): void {
+  const x0 = Math.floor(cx - r), x1 = Math.ceil(cx + r);
+  const y0 = Math.floor(cy - r), y1 = Math.ceil(cy + r);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+      if (d < r) {
+        const k = 1 - d / r;
+        blendPx(x, y, c[0], c[1], c[2], maxA * k * k);
+      }
+    }
+  }
+}
+
+function polyFill(pts: [number, number][], c: Rgb, a = 1): void {
+  let minY = Infinity, maxY = -Infinity;
+  for (const p of pts) { minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); }
+  const yStart = Math.max(0, Math.floor(minY)), yEnd = Math.min(H - 1, Math.ceil(maxY));
+  for (let y = yStart; y <= yEnd; y++) {
+    const yy = y + 0.5;
+    const xs: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [xa, ya] = pts[i];
+      const [xb, yb] = pts[(i + 1) % pts.length];
+      if ((ya <= yy && yb > yy) || (yb <= yy && ya > yy)) {
+        xs.push(xa + ((yy - ya) / (yb - ya)) * (xb - xa));
+      }
+    }
+    xs.sort((m, n) => m - n);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const xa = Math.max(0, Math.round(xs[i])), xb = Math.min(W - 1, Math.round(xs[i + 1]));
+      for (let x = xa; x <= xb; x++) blendPx(x, y, c[0], c[1], c[2], a);
+    }
+  }
+}
+
+function thickLine(x0: number, y0: number, x1: number, y1: number, w: number, c: Rgb, a = 1): void {
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(1, Math.ceil(dist / 2));
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    ellipseFill(lerpN(x0, x1, t), lerpN(y0, y1, t), w / 2, w / 2, c, a);
+  }
+}
+
+function strokePath(pts: [number, number][], w: number, c: Rgb, a = 1): void {
+  for (let i = 0; i + 1 < pts.length; i++) {
+    thickLine(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], w, c, a);
+  }
+}
+
+// deterministic PRNG
+function mulberry32(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(20261206);
+
+// ---- scene: dawn sky ----
+fillVGrad(0, 650, [
+  [0, [36, 20, 54]],
+  [0.42, [92, 35, 71]],
+  [0.72, [180, 74, 46]],
+  [1, [240, 160, 60]],
+]);
+radialGlow(512, 520, 470, [255, 192, 92], 0.5);
+
+// distant hills
+function hillBand(baseY: number, amp: number, freq: number, phase: number, c: Rgb, a: number): void {
+  const pts: [number, number][] = [];
+  for (let x = 0; x <= W; x += 16) pts.push([x, baseY + amp * Math.sin(x / freq + phase)]);
+  pts.push([W, 700], [0, 700]);
+  polyFill(pts, c, a);
+}
+hillBand(588, 20, 150, 0.4, [67, 32, 74], 0.85);
+hillBand(620, 15, 115, 2.1, [51, 24, 58], 0.95);
+
+// birds
+function bird(x: number, y: number, s: number): void {
+  const pts: [number, number][] = [
+    [x - 14 * s, y], [x - 5 * s, y - 6 * s], [x, y - 1 * s], [x + 5 * s, y - 6 * s], [x + 14 * s, y],
+  ];
+  strokePath(pts, 3, [40, 20, 34], 0.85);
+}
+bird(238, 292, 1);
+bird(292, 322, 0.7);
+bird(768, 252, 0.9);
+
+// ---- table ----
+fillVGrad(650, H, [
+  [0, [74, 44, 23]],
+  [0.35, [58, 33, 16]],
+  [1, [36, 19, 7]],
+]);
+for (let y = 706; y < H; y += 64) fillRect(0, y, W, 2, [20, 10, 4], 0.22);
+
+// plate shadow
+ellipseFill(512, 866, 440, 58, [0, 0, 0], 0.28);
+ellipseFill(512, 860, 420, 50, [0, 0, 0], 0.22);
+
+// ---- plate ----
+ellipseFill(512, 730, 448, 168, [206, 184, 148]);
+ellipseFill(512, 720, 448, 168, [246, 238, 218]);
+ellipseFill(512, 716, 404, 140, [236, 220, 190]);
+
+// ---- rice terraces on the plate ----
+const PCX = 512, PCY = 716, PRX = 404, PRY = 140;
+const bandTops = [612, 648, 688, 732, 780, 832];
+const bandColors: Rgb[] = [
+  [222, 164, 62], [206, 140, 48], [232, 178, 78], [198, 128, 42], [226, 170, 70], [190, 120, 40],
+];
+function plateTopY(x: number): number {
+  const u = (x - PCX) / PRX;
+  return PCY - PRY * Math.sqrt(Math.max(0, 1 - u * u));
+}
+function bandTopY(i: number, x: number): number {
+  const u = (x - PCX) / PRX;
+  const raw = bandTops[i] + 26 * u * u + 6 * Math.sin(x / 90 + i * 1.7);
+  return Math.max(raw, plateTopY(x) + 3);
+}
+function plateBottomY(x: number): number {
+  const u = (x - PCX) / PRX;
+  return PCY + PRY * Math.sqrt(Math.max(0, 1 - u * u));
+}
+function bandBottomY(i: number, x: number): number {
+  const next = i + 1 < bandTops.length ? bandTopY(i + 1, x) : Infinity;
+  return Math.min(next, plateBottomY(x));
+}
+for (let i = 0; i < bandTops.length; i++) {
+  const top: [number, number][] = [];
+  const bot: [number, number][] = [];
+  for (let x = PCX - PRX; x <= PCX + PRX; x += 4) {
+    const yt = bandTopY(i, x), yb = bandBottomY(i, x);
+    if (yb > yt + 1) { top.push([x, yt]); bot.push([x, yb]); }
+  }
+  if (top.length > 1) polyFill([...top, ...bot.reverse()], bandColors[i]);
+  // sunlit step edge
+  const edge: [number, number][] = [];
+  for (let x = PCX - PRX; x <= PCX + PRX; x += 6) {
+    if (bandBottomY(i, x) > bandTopY(i, x) + 2) edge.push([x, bandTopY(i, x)]);
+  }
+  if (edge.length > 1) strokePath(edge, 3, [255, 222, 152], 0.5);
+}
+
+// rice grains + garnish flecks
+const grainPalette: Rgb[] = [[232, 179, 75], [217, 154, 53], [201, 127, 42], [242, 205, 126], [170, 105, 36]];
+for (let i = 0; i < bandTops.length; i++) {
+  for (let g = 0; g < 320; g++) {
+    const x = PCX - PRX + rng() * 2 * PRX;
+    const yt = bandTopY(i, x), yb = bandBottomY(i, x);
+    if (yb - yt < 6) continue;
+    const y = yt + rng() * (yb - yt);
+    ellipseFill(x, y, 3.4, 1.7, grainPalette[Math.floor(rng() * grainPalette.length)], 0.85);
+  }
+}
+for (let n = 0; n < 16; n++) {
+  const i = 3 + Math.floor(rng() * 3);
+  const x = PCX - PRX + 40 + rng() * (2 * PRX - 80);
+  const yt = bandTopY(i, x), yb = bandBottomY(i, x);
+  if (yb - yt < 8) continue;
+  const y = yt + 4 + rng() * (yb - yt - 8);
+  ellipseFill(x, y, 5, 5, [198, 48, 38], 0.95);
+  ellipseFill(x, y, 2.4, 2.4, bandColors[i], 1);
+}
+for (let n = 0; n < 18; n++) {
+  const i = 3 + Math.floor(rng() * 3);
+  const x = PCX - PRX + 40 + rng() * (2 * PRX - 80);
+  const yt = bandTopY(i, x), yb = bandBottomY(i, x);
+  if (yb - yt < 8) continue;
+  const y = yt + 4 + rng() * (yb - yt - 8);
+  ellipseFill(x, y, 4, 4, [74, 160, 74], 0.95);
+  ellipseFill(x, y, 1.8, 1.8, bandColors[i], 1);
+}
+
+// ---- egg-white cloud at the yolk's feet ----
+ellipseFill(512, 672, 205, 26, [150, 100, 44], 0.35);
+ellipseFill(512, 652, 208, 40, [255, 248, 232], 0.96);
+ellipseFill(428, 640, 92, 30, [255, 248, 232], 0.96);
+ellipseFill(598, 642, 96, 32, [255, 248, 232], 0.96);
+ellipseFill(512, 636, 152, 30, [255, 252, 242], 0.92);
+
+// ---- the yolk sun ----
+ellipseGrad(512, 548, 122, 118, [
+  [0, [255, 226, 124]],
+  [0.55, [250, 183, 49]],
+  [0.85, [240, 140, 32]],
+  [1, [214, 110, 24]],
+]);
+ellipseFill(466, 500, 34, 20, [255, 246, 200], 0.5);
+ellipseFill(456, 490, 14, 8, [255, 252, 230], 0.8);
+// halo ring
+{
+  const ring: [number, number][] = [];
+  for (let s = 0; s <= 72; s++) {
+    const a = (s / 72) * Math.PI * 2;
+    ring.push([512 + 136 * Math.cos(a), 548 + 132 * Math.sin(a)]);
+  }
+  strokePath(ring, 3, [255, 205, 110], 0.3);
+}
+// runny drip onto the terraces
+ellipseGrad(512, 676, 15, 36, [
+  [0, [250, 190, 60]],
+  [1, [232, 130, 30]],
+]);
+ellipseFill(512, 712, 27, 8, [240, 150, 40], 0.9);
+
+// ---- steam wisps rising like a crown ----
+for (let k = -2; k <= 2; k++) {
+  const pts: [number, number][] = [];
+  for (let s = 0; s <= 20; s++) {
+    const t = s / 20;
+    pts.push([512 + k * 34 + Math.sin(t * 4.2 + k * 1.3) * 16 * (0.4 + t), 438 - t * 132]);
+  }
+  strokePath(pts, 8, [255, 250, 240], 0.13);
+  strokePath(pts, 4, [255, 250, 240], 0.16);
+}
+// faint crown arc above the yolk
+{
+  const arc: [number, number][] = [];
+  for (let s = 0; s <= 40; s++) {
+    const a = Math.PI * (1.08 + (s / 40) * 0.84);
+    arc.push([512 + 152 * Math.cos(a), 548 + 148 * Math.sin(a)]);
+  }
+  strokePath(arc, 4, [255, 214, 120], 0.18);
+}
+
+// ---- farmer silhouette on a terrace step ----
+const SIL: Rgb = [30, 16, 6];
+thickLine(331, 742, 327, 716, 5, SIL, 0.95);
+thickLine(335, 742, 339, 716, 5, SIL, 0.95);
+polyFill([[325, 718], [341, 718], [338, 694], [328, 694]], SIL, 0.95);
+ellipseFill(333, 688, 6, 6, SIL, 0.95);
+polyFill([[317, 684], [349, 684], [333, 671]], SIL, 0.95);
+thickLine(338, 700, 357, 725, 4, SIL, 0.95);
+thickLine(357, 725, 365, 718, 4, SIL, 0.95);
+ellipseFill(317, 732, 8, 6, SIL, 0.9);
+
+// small hut silhouette on the right terraces
+polyFill([[672, 630], [710, 630], [691, 615]], [36, 20, 10], 0.92);
+fillRect(677, 630, 28, 20, [36, 20, 10], 0.92);
+fillRect(688, 638, 6, 12, [255, 190, 90], 0.85);
+
+// ---- vignette ----
+for (let y = 0; y < H; y++) {
+  for (let x = 0; x < W; x++) {
+    const d = Math.hypot(x - 512, y - 512);
+    if (d > 520) {
+      const t = Math.min(1, (d - 520) / 260);
+      blendPx(x, y, 10, 5, 8, 0.26 * t * t);
+    }
+  }
+}
+
+// ---- caption ----
+fillRect(0, 922, W, 102, [18, 9, 4], 0.88);
+fillRect(120, 936, 784, 2, [245, 200, 107], 0.85);
+
+const GLYPHS: Record<string, string[]> = {
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
   E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
   G: ["01110", "10001", "10000", "10111", "10001", "10001", "01111"],
-  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
-  F: ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
-  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
-  V: ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
-  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
   I: ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
-  C: ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
-  D: ["11100", "10010", "10001", "10001", "10001", "10010", "11100"],
-  ".": ["00000", "00000", "00000", "01110", "01110", "00000", "00000"],
+  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+  U: ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+  ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
   " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
 };
-function drawText(text: string, cx: number, cy: number, scale: number, c: RGB): void {
-  const adv = 5 * scale + Math.round(scale * 1.6);
-  const w = text.length * adv - Math.round(scale * 1.6);
-  let x = cx - w / 2;
+function drawText(text: string, centerX: number, yTop: number, scale: number, c: Rgb): void {
+  const advance = 6 * scale;
+  const totalW = text.length * advance - scale;
+  let x = Math.round(centerX - totalW / 2);
   for (const ch of text) {
-    const g = FONT[ch] ?? FONT[" "];
-    for (let row = 0; row < 7; row++) for (let col = 0; col < 5; col++) {
-      if (g[row][col] === "1") {
-        for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) {
-          px(x + col * scale + dx, cy + row * scale + dy, c, 1);
-        }
+    const glyph = GLYPHS[ch] ?? GLYPHS[" "];
+    for (let row = 0; row < 7; row++) {
+      for (let col = 0; col < 5; col++) {
+        if (glyph[row][col] === "1") fillRect(x + col * scale, yTop + row * scale, scale, scale, c);
       }
     }
-    x += adv;
+    x += advance;
   }
 }
+drawText("ONE EGG. ONE SUNRISE. LEGENDARY.", 512, 952, 4, [245, 200, 107]);
 
-function scene(): void {
-  const top: RGB = [46, 29, 19], bot: RGB = [20, 12, 8];
-  for (let y = 0; y < SS; y++) {
-    const c = mix(top, bot, y / SS);
-    for (let x = 0; x < SS; x++) px(x, y, c, 1);
-  }
-  for (let p = 1; p < 6; p++) {
-    const y = p * 340 + ((p * 37) % 23);
-    for (let x = 0; x < SS; x++) { px(x, y, [12, 7, 5], 0.55); px(x, y + 1, [12, 7, 5], 0.35); }
-  }
-  for (let i = 0; i < 2600; i++) {
-    const x = rr(0, SS), y = rr(0, SS);
-    px(x, y, rnd() < 0.5 ? [58, 38, 24] : [30, 19, 12], 0.5);
-  }
-  softDisc(740, 600, 1300, [255, 214, 140], 0.16);
-
-  const PCX = 1024, PCY = 985;
-  softDisc(PCX + 40, PCY + 70, 880, [0, 0, 0], 0.5);
-  disc(PCX, PCY, 825, [216, 203, 178]);
-  disc(PCX, PCY, 795, [238, 228, 208]);
-  disc(PCX, PCY, 665, [243, 235, 218]);
-  softDisc(PCX - 260, PCY - 280, 560, [255, 252, 244], 0.35);
-  softDisc(PCX + 320, PCY + 340, 520, [196, 178, 148], 0.3);
-  for (let i = 0; i < 90; i++) {
-    const a = rr(0, Math.PI * 2), r = rr(690, 780);
-    px(PCX + Math.cos(a) * r, PCY + Math.sin(a) * r, [205, 190, 160], 0.8);
-  }
-
-  const RCX = 1024, RCY = 1015, RRX = 655, RRY = 562;
-  ellipse(RCX, RCY + 26, RRX, RRY, [110, 66, 26]);
-  ellipse(RCX, RCY, RRX, RRY, [138, 90, 40]);
-  const grainCols: RGB[] = [[214, 152, 74], [194, 130, 56], [230, 176, 92], [172, 112, 48], [240, 192, 112], [186, 122, 52]];
-  for (let i = 0; i < 5600; i++) {
-    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd());
-    const x = RCX + Math.cos(a) * rad * RRX * 0.99;
-    const y = RCY + Math.sin(a) * rad * RRY * 0.99 - (1 - rad) * 26;
-    let c = grainCols[(rnd() * grainCols.length) | 0];
-    const shade = 1 - rad * 0.22 + Math.max(0, 0.16 - Math.hypot(x - 700, y - 560) / 9000);
-    c = [Math.min(255, c[0] * shade), Math.min(255, c[1] * shade), Math.min(255, c[2] * shade)];
-    grain(x, y, rr(13, 24), rr(4.2, 6.4), rr(0, Math.PI), c);
-  }
-  for (let i = 0; i < 64; i++) {
-    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd()) * 0.94;
-    const x = RCX + Math.cos(a) * rad * RRX, y = RCY + Math.sin(a) * rad * RRY;
-    disc(x, y, rr(7, 11), [86, 148, 62]); disc(x - 2, y - 2, 3, [150, 205, 110]);
-  }
-  for (let i = 0; i < 150; i++) {
-    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd()) * 0.95;
-    grain(RCX + Math.cos(a) * rad * RRX, RCY + Math.sin(a) * rad * RRY, rr(6, 10), rr(4, 6), rr(0, Math.PI), [224, 122, 42]);
-  }
-  for (let i = 0; i < 130; i++) {
-    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd()) * 0.95;
-    const x = RCX + Math.cos(a) * rad * RRX, y = RCY + Math.sin(a) * rad * RRY;
-    disc(x, y, rr(6, 9), [96, 168, 74]); disc(x, y, rr(3, 4.5), [196, 226, 160]);
-  }
-  for (let i = 0; i < 30; i++) {
-    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd()) * 0.92;
-    const x = RCX + Math.cos(a) * rad * RRX, y = RCY + Math.sin(a) * rad * RRY;
-    disc(x, y, rr(7, 10), [196, 44, 32]); disc(x, y, rr(3.5, 5), [240, 150, 120]);
-  }
-
-  softDisc(760, 720, 620, [255, 214, 140], 0.13);
-  softDisc(1330, 1330, 560, [70, 38, 14], 0.16);
-  for (let i = 0; i < 5; i++) {
-    const x = 520 + i * 54, y = 1408 + Math.abs(i - 2) * 18;
-    ellipse(x + 5, y + 8, 60, 48, [70, 110, 52]);
-    ellipse(x, y, 60, 48, [168, 205, 128]);
-    ellipse(x, y, 46, 36, [208, 233, 172]);
-    ellipse(x, y, 30, 22, [222, 240, 190]);
-  }
-  const tomato: Array<[number, number, number]> = [[1488, 1268, 0.5], [1552, 1348, 1.1], [1442, 1352, -0.2]];
-  for (const [tx, ty, ta] of tomato) {
-    softDisc(tx + 6, ty + 10, 74, [0, 0, 0], 0.3);
-    for (let y = ty - 78; y <= ty + 78; y++) for (let x = tx - 78; x <= tx + 78; x++) {
-      const dx = x - tx, dy = y - ty;
-      const d = Math.hypot(dx, dy);
-      const ang = Math.atan2(dy, dx) - ta;
-      if (d <= 74 && Math.abs(((ang + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 1.15) {
-        px(x, y, d > 62 ? [178, 38, 28] : [224, 74, 52], 1);
-      }
+// ---- PNG encode (filter Sub, zlib) ----
+const CRC_TABLE = new Int32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  CRC_TABLE[n] = c;
+}
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function chunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body), 0);
+  return Buffer.concat([len, body, crc]);
+}
+const raw = Buffer.alloc(H * (1 + W * 4));
+for (let y = 0; y < H; y++) {
+  const rowOff = y * (1 + W * 4);
+  raw[rowOff] = 1;
+  for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const o = rowOff + 1 + x * 4;
+    for (let ch = 0; ch < 4; ch++) {
+      const left = x > 0 ? fb[i + ch - 4] : 0;
+      raw[o + ch] = (fb[i + ch] - left) & 0xff;
     }
-    disc(tx + 14, ty + 8, 7, [246, 170, 140]); disc(tx - 12, ty + 20, 6, [246, 170, 140]);
-  }
-
-  const ECX = 1024, ECY = 905;
-  softDisc(ECX + 26, ECY + 52, 500, [80, 44, 14], 0.5);
-  const whiteR = (th: number): number =>
-    458 * (1 + 0.1 * Math.sin(3 * th + 1.3) + 0.065 * Math.sin(5 * th + 0.5) + 0.05 * Math.sin(8 * th + 2.1) + 0.055 * Math.sin(2 * th + 4.0));
-  for (let y = ECY - 520; y <= ECY + 520; y++) for (let x = ECX - 520; x <= ECX + 520; x++) {
-    const dx = x - ECX, dy = y - ECY;
-    const d = Math.hypot(dx, dy);
-    const r = whiteR(Math.atan2(dy, dx));
-    if (d <= r) {
-      const t = d / r;
-      let c = mix([253, 250, 242], [243, 233, 210], Math.max(0, (t - 0.7) / 0.3));
-      if (t > 0.9 && rnd() < 0.55) c = mix(c, [196, 138, 70], 0.7 * (0.4 + 0.6 * Math.abs(Math.sin(Math.atan2(dy, dx) * 3 + 1.0))));
-      if (t > 0.975) c = mix(c, [214, 170, 110], 0.3);
-      px(x, y, c, 1);
-    }
-  }
-  softDisc(ECX - 150, ECY - 170, 300, [255, 255, 255], 0.5);
-  for (let i = 0; i < 26; i++) {
-    const a = rr(0, Math.PI * 2), rad = rr(238, 330);
-    disc(ECX + Math.cos(a) * rad, ECY + Math.sin(a) * rad * 0.92, rr(5, 11), [238, 226, 196], 0.85);
-  }
-
-  const YCX = 1024, YCY = 892, YR = 222;
-  const yolkR = (th: number): number => YR * (1 + 0.028 * Math.sin(4 * th + 0.7) + 0.02 * Math.sin(7 * th + 2.0));
-  for (let y = YCY - YR - 12; y <= YCY + YR + 12; y++) for (let x = YCX - YR - 12; x <= YCX + YR + 12; x++) {
-    const dx = x - YCX, dy = y - YCY;
-    const d = Math.hypot(dx, dy) / yolkR(Math.atan2(dy, dx));
-    if (d <= 1) {
-      let c = d < 0.45 ? mix([255, 198, 66], [250, 160, 28], d / 0.45) : mix([250, 160, 28], [210, 102, 6], (d - 0.45) / 0.55);
-      if (d > 0.9) c = mix(c, [178, 84, 4], (d - 0.9) * 4.5);
-      const lx = (x - (YCX - 70)) / YR, ly = (y - (YCY - 80)) / YR;
-      const gl = Math.max(0, 1 - Math.hypot(lx, ly) * 1.6);
-      c = mix(c, [255, 226, 140], gl * 0.45);
-      px(x, y, c, 1);
-    }
-  }
-  softDisc(YCX - 72, YCY - 84, 96, [255, 255, 255], 0.42);
-  ellipse(YCX - 84, YCY - 94, 30, 20, [255, 255, 255], 0.8);
-  disc(YCX - 40, YCY - 122, 11, [255, 255, 255], 0.6);
-
-  for (let s = 0; s <= 1.0001; s += 0.01) {
-    const x = 1172 + 128 * s + 34 * Math.sin(s * 3.1);
-    const y = 1016 + 258 * s;
-    const r = 15 + 13 * Math.sin(Math.min(1, s * 1.15) * Math.PI) + 9 * Math.max(0, s - 0.86) * 7;
-    disc(x, y, r, mix([252, 170, 34], [236, 132, 14], s));
-    disc(x - r * 0.35, y - r * 0.3, Math.max(2.5, r * 0.32), [255, 214, 120], 0.8);
-  }
-  disc(1318, 1292, 30, [242, 140, 16]);
-  disc(1308, 1282, 11, [255, 210, 110], 0.9);
-  for (let y = 1238; y <= 1346; y++) for (let x = 1180; x <= 1446; x++) {
-    const dx = x - 1312, dy = (y - 1292) * 2.4;
-    const d = Math.hypot(dx, dy) / (118 * (1 + 0.14 * Math.sin(3 * Math.atan2(dy, dx) + 1.0)));
-    if (d <= 1) px(x, y, mix([248, 156, 24], [230, 120, 10], d), 1);
-  }
-  ellipse(1268, 1274, 52, 15, [255, 196, 86], 0.8);
-  for (let s = 0; s <= 1; s += 0.06) {
-    disc(1140 + 34 * s, 990 + 34 * s, 15 - 7 * s, [186, 94, 4]);
-  }
-  disc(1146, 994, 8, [255, 220, 140], 0.95);
-  disc(1236, 1148, 13, [248, 158, 24]);
-  disc(1232, 1142, 5, [255, 216, 130], 0.9);
-
-  for (let i = 0; i < 46; i++) {
-    const a = rr(0, Math.PI * 2), rad = rr(240, 400);
-    grain(ECX + Math.cos(a) * rad, ECY + Math.sin(a) * rad * 0.9, rr(7, 12), rr(3, 4.5), rr(0, Math.PI), [150, 96, 40]);
-  }
-  for (let i = 0; i < 34; i++) {
-    const a = rr(0, Math.PI * 2), rad = rr(250, 410);
-    disc(ECX + Math.cos(a) * rad, ECY + Math.sin(a) * rad * 0.9, rr(3.5, 5.5), [198, 52, 36]);
-  }
-  for (let i = 0; i < 240; i++) {
-    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd());
-    softDisc(RCX + Math.cos(a) * rad * RRX, RCY + Math.sin(a) * rad * RRY, rr(3, 7), [255, 244, 210], 0.28);
-  }
-
-  const steamX = [872, 1018, 1162, 1296];
-  for (let k = 0; k < steamX.length; k++) {
-    for (let s = 0; s <= 1.0001; s += 0.016) {
-      const y = 770 - 460 * s;
-      const x = steamX[k] + Math.sin(s * 5.6 + k * 1.7) * (24 + 36 * s);
-      softDisc(x, y, 36 + 62 * s, [255, 255, 255], 0.115 * (1 - s * 0.5));
-    }
-  }
-
-  for (let y = 1852; y < SS; y++) for (let x = 0; x < SS; x++) px(x, y, [16, 10, 6], 0.92);
-  for (let x = 0; x < SS; x++) for (let y = 1852; y < 1859; y++) px(x, y, [201, 138, 61], 1);
-  drawText("ONE EGG . LEFTOVER RICE . LEGEND", 1024, 1896, 8, [245, 231, 200]);
-
-  for (let y = 0; y < SS; y++) for (let x = 0; x < SS; x++) {
-    const d = Math.hypot(x - 1024, y - 1000) / 1450;
-    const f = 1 - 0.3 * Math.max(0, Math.min(1, (d - 0.55) / 0.45));
-    const i = (y * SS + x) * 4;
-    buf[i] *= f; buf[i + 1] *= f; buf[i + 2] *= f;
   }
 }
+const ihdr = Buffer.alloc(13);
+ihdr.writeUInt32BE(W, 0);
+ihdr.writeUInt32BE(H, 4);
+ihdr[8] = 8;
+ihdr[9] = 6;
+const png = Buffer.concat([
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+  chunk("IHDR", ihdr),
+  chunk("IDAT", deflateSunrise(raw, { level: 9 })),
+  chunk("IEND", Buffer.alloc(0)),
+]);
 
-scene();
-const rgb = new Uint8Array(OUT * OUT * 3);
-for (let y = 0; y < OUT; y++) for (let x = 0; x < OUT; x++) {
-  let r = 0, g = 0, b = 0;
-  for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
-    const i = ((y * 2 + dy) * SS + (x * 2 + dx)) * 4;
-    r += buf[i]; g += buf[i + 1]; b += buf[i + 2];
-  }
-  const o = (y * OUT + x) * 3;
-  rgb[o] = r / 4; rgb[o + 1] = g / 4; rgb[o + 2] = b / 4;
-}
-const png = encodePng(rgb, OUT, OUT);
-const dir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
-try {
-  pagiMk(dir, { recursive: true });
-  pagiWr(dir + "/entry.png", png);
-} catch {
-  pagiWr("entry.png", png);
-}
+const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+mkDirSunrise(outDir, { recursive: true });
+wrFileSunrise(outDir + "/entry.png", png);
