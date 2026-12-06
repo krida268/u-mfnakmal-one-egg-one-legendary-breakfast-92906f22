@@ -1,70 +1,363 @@
-import { deflateSync } from "node:zlib"; import { mkdirSync, writeFileSync } from "node:fs";
-const W = 1024, H = 1024, buf = new Uint8ClampedArray(W * H * 4);
-let dawnSeed = 20261206;
-function rnd() { dawnSeed |= 0; dawnSeed = dawnSeed + 0x6D2B79F5 | 0; let t = Math.imul(dawnSeed ^ dawnSeed >>> 15, 1 | dawnSeed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
-function hsh(x, y) { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); }
-function vn(x, y) { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), a = hsh(xi, yi), b = hsh(xi + 1, yi), c = hsh(xi, yi + 1), d = hsh(xi + 1, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; }
-function fb(x, y) { return vn(x, y) * 0.55 + vn(x * 2.13, y * 2.13) * 0.3 + vn(x * 4.31, y * 4.31) * 0.15; }
-function px(x, y, r, g, b, a) { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= W || y >= H || a <= 0) return; const i = (y * W + x) * 4; buf[i] += (r - buf[i]) * a; buf[i + 1] += (g - buf[i + 1]) * a; buf[i + 2] += (b - buf[i + 2]) * a; buf[i + 3] = 255; }
-function disc(cx, cy, rad, r, g, b, a, soft) { const s = soft || 0; for (let y = Math.floor(cy - rad); y <= cy + rad; y++) for (let x = Math.floor(cx - rad); x <= cx + rad; x++) { const d = Math.hypot(x - cx, y - cy); if (d > rad) continue; px(x, y, r, g, b, a * (s ? Math.min(1, (rad - d) / s) : 1)); } }
-function ell(cx, cy, rx, ry, r, g, b, a, soft) { const s = soft || 0; for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) { const dx = (x - cx) / rx, dy = (y - cy) / ry, d = dx * dx + dy * dy; if (d > 1) continue; px(x, y, r, g, b, a * (s ? Math.min(1, (1 - Math.sqrt(d)) * Math.min(rx, ry) / s) : 1)); } }
-function stamp(cx, cy, rx, ry, rot, r, g, b, a) { const c = Math.cos(rot), s = Math.sin(rot), R = Math.max(rx, ry) + 1; for (let y = Math.floor(cy - R); y <= cy + R; y++) for (let x = Math.floor(cx - R); x <= cx + R; x++) { const dx = x - cx, dy = y - cy, u = dx * c + dy * s, v = -dx * s + dy * c, d = u * u / (rx * rx) + v * v / (ry * ry); if (d > 1) continue; px(x, y, r, g, b, a * (1 - d * 0.3)); } }
-function mix3(c1, c2, t) { return [c1[0] + (c2[0] - c1[0]) * t, c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t]; }
-for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const t = y / H; const c = mix3([64, 42, 26], [36, 22, 14], t); const g = fb(x * 0.008, y * 0.11); const seam = Math.abs(((y + 40) % 186) - 3) < 2 ? 0.55 : 1; const glow = Math.exp(-(((x - 230) * (x - 230)) / 260000 + ((y - 90) * (y - 90)) / 190000)); const vg = 1 - 0.34 * Math.pow(Math.hypot(x - 512, y - 512) / 724, 2); const m = (0.82 + g * 0.36) * seam * vg; px(x, y, Math.min(255, c[0] * m + 255 * glow * 0.3), Math.min(255, c[1] * m + 176 * glow * 0.3), Math.min(255, c[2] * m + 92 * glow * 0.3), 1); }
-disc(96, 66, 212, 26, 24, 26, 1, 2); disc(96, 66, 197, 39, 37, 39, 1, 2); ell(96, 66, 150, 118, 54, 52, 54, 0.5, 30);
-for (let i = 0; i < 42; i++) { const a2 = 0.35 + i * 0.03; disc(96 + Math.cos(a2) * 204, 66 + Math.sin(a2) * 204, 3, 124, 120, 114, 0.5, 3); }
-ell(530, 522, 404, 388, 10, 6, 4, 0.5, 46);
-ell(512, 492, 396, 380, 224, 212, 190, 1, 2); ell(512, 490, 384, 368, 238, 230, 212, 1, 2); ell(512, 494, 336, 320, 246, 240, 226, 1, 3); ell(512, 500, 318, 302, 240, 232, 214, 1, 4);
-for (let i = 0; i < 60; i++) { const a2 = Math.PI * 0.72 + i * 0.012; disc(512 + Math.cos(a2) * 388, 492 + Math.sin(a2) * 372, 4, 255, 250, 236, 0.35, 4); }
-for (let i = 0; i < 220; i++) { const a2 = rnd() * Math.PI * 2, rr = 338 + rnd() * 44; disc(512 + Math.cos(a2) * rr, 492 + Math.sin(a2) * rr * 0.96, 1.5, 150, 128, 100, 0.14, 1); }
-ell(512, 512, 306, 280, 186, 128, 56, 1, 3); ell(512, 566, 296, 224, 120, 74, 30, 0.22, 30); ell(466, 440, 240, 180, 255, 222, 150, 0.16, 40);
-const grainCols = [[232, 186, 96], [214, 158, 70], [240, 205, 120], [188, 128, 52], [250, 226, 160], [172, 112, 46], [226, 172, 84]];
-for (let i = 0; i < 3000; i++) { const a2 = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()); const gx = 512 + Math.cos(a2) * rr * 296, gy = 512 + Math.sin(a2) * rr * 270; const c = grainCols[(rnd() * grainCols.length) | 0]; stamp(gx, gy, 6 + rnd() * 5, 2.4 + rnd() * 1.4, rnd() * Math.PI, c[0], c[1], c[2], 0.92); }
-for (let i = 0; i < 260; i++) { const a2 = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()); stamp(512 + Math.cos(a2) * rr * 290, 512 + Math.sin(a2) * rr * 264, 3.4, 1.4, rnd() * Math.PI, 255, 236, 180, 0.4); }
-for (let i = 0; i < 1300; i++) { const a2 = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()); const c = grainCols[(rnd() * 3) | 0]; stamp(512 + Math.cos(a2) * rr * 294, 512 + Math.sin(a2) * rr * 268, 5.4 + rnd() * 3.6, 2 + rnd() * 1.1, rnd() * Math.PI, Math.min(255, c[0] + 26), Math.min(255, c[1] + 24), Math.min(255, c[2] + 20), 0.75); }
-for (let k = 0; k < 5; k++) { const y0 = 452 + k * 30; for (let i = 0; i <= 40; i++) { const t = i / 40; const x = 330 + t * 370; const y = y0 + Math.sin(t * 9 + k * 2) * 10 + (t - 0.5) * (t - 0.5) * 36; disc(x, y, 3.2, 66, 36, 16, 0.5, 2); } }
-ell(508, 478, 190, 158, 90, 52, 20, 0.35, 26);
-const ex = 500, ey = 448;
-for (let y = ey - 180; y < ey + 180; y++) for (let x = ex - 210; x < ex + 210; x++) { const dx = x - ex, dy = (y - ey) / 0.88; const th = Math.atan2(dy, dx); const R = 172 * (1 + 0.15 * Math.sin(3 * th + 1.3) + 0.09 * Math.sin(5 * th + 0.6) + 0.06 * Math.sin(8 * th + 2.1)); const d = Math.hypot(dx, dy) / R; if (d > 1) continue; let c = [250, 246, 236]; const bub = fb(x * 0.07, y * 0.07); if (d > 0.74) { const lt = Math.min(1, (d - 0.74) / 0.26); c = mix3([246, 230, 196], [206, 138, 56], lt * (0.55 + 0.45 * bub)); if (bub > 0.66 && d > 0.88) c = mix3(c, [148, 86, 32], 0.55); if (bub < 0.3 && d > 0.9) c = mix3(c, [232, 178, 102], 0.4); } const sh = 0.94 + 0.06 * Math.sin(th + 2.2); const spec = Math.exp(-(((x - 436) * (x - 436)) / 9800 + ((y - 388) * (y - 388)) / 2300)); px(x, y, Math.min(255, c[0] * sh + spec * 14), Math.min(255, c[1] * sh + spec * 12), Math.min(255, c[2] * sh + spec * 8), 1); }
-stamp(452, 398, 46, 10, -0.5, 255, 255, 250, 0.5); stamp(560, 392, 30, 7, -0.3, 255, 255, 248, 0.35);
-for (let i = 0; i < 90; i++) { const a2 = rnd() * Math.PI * 2; const R = 172 * (1 + 0.15 * Math.sin(3 * a2 + 1.3) + 0.09 * Math.sin(5 * a2 + 0.6) + 0.06 * Math.sin(8 * a2 + 2.1)); const rr = R * (0.9 + rnd() * 0.09); disc(ex + Math.cos(a2) * rr, ey + Math.sin(a2) * rr * 0.88, 2 + rnd() * 3.4, rnd() < 0.5 ? 168 : 196, rnd() < 0.5 ? 104 : 138, 44, 0.75, 1.5); }
-const yx = 508, yy = 436, yr = 94;
-for (let y = yy - yr; y < yy + yr; y++) for (let x = yx - yr; x < yx + yr; x++) { const d = Math.hypot(x - yx, y - yy) / yr; if (d > 1) continue; let c = mix3([255, 178, 34], [236, 120, 6], Math.pow(d, 1.6)); const lite = Math.max(0, 1 - Math.hypot(x - (yx - 30), y - (yy - 34)) / yr); c = mix3(c, [255, 206, 84], lite * 0.45); const rim = d > 0.93 ? 0.9 : 1; px(x, y, c[0] * rim, c[1] * rim, c[2] * rim, 1); }
-disc(yx - 32, yy - 36, 26, 255, 240, 200, 0.75, 20); disc(yx - 44, yy - 48, 8, 255, 252, 240, 0.95, 5);
-ell(676, 624, 66, 32, 120, 66, 16, 0.3, 8);
-for (let i = 0; i <= 52; i++) { const t = i / 52; const x = (1 - t) * (1 - t) * 562 + 2 * (1 - t) * t * 648 + t * t * 670 + Math.sin(t * 7) * 3; const y = (1 - t) * (1 - t) * 484 + 2 * (1 - t) * t * 524 + t * t * 608; const r2 = 25 - 10 * t + Math.sin(t * 9) * 2; disc(x, y, r2, 246, 150, 20, 0.97, 3); disc(x - 5, y - 5, r2 * 0.42, 255, 204, 94, 0.8, 3); }
-for (let i = 0; i <= 30; i++) { const t = i / 30; const x = (1 - t) * (1 - t) * 574 + 2 * (1 - t) * t * 624 + t * t * 636; const y = (1 - t) * (1 - t) * 496 + 2 * (1 - t) * t * 548 + t * t * 596; disc(x, y, 8 - 3 * t, 248, 158, 26, 0.95, 2); }
-ell(674, 616, 64, 30, 246, 150, 20, 0.96, 4); ell(646, 628, 34, 16, 246, 150, 20, 0.94, 4); ell(706, 606, 26, 12, 246, 150, 20, 0.92, 4); ell(660, 608, 36, 14, 255, 206, 98, 0.75, 6); disc(722, 630, 7, 246, 150, 20, 0.9, 2); disc(628, 642, 5.4, 246, 150, 20, 0.9, 2);
-function ricePt() { for (;;) { const a2 = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()); const x = 512 + Math.cos(a2) * rr * 292, y = 512 + Math.sin(a2) * rr * 266; if (Math.hypot(x - 500, (y - 448) / 0.88) < 188) continue; if (Math.hypot(x - 672, y - 618) < 70) continue; return [x, y]; } }
-for (let i = 0; i < 130; i++) { const p = ricePt(); const sc = rnd() < 0.5 ? [148, 90, 38] : [184, 124, 58]; stamp(p[0], p[1], 10 + rnd() * 5, 3.1, rnd() * Math.PI, sc[0], sc[1], sc[2], 0.97); }
-for (let i = 0; i < 46; i++) { const p = ricePt(); disc(p[0], p[1], 6.4, 66, 142, 56, 0.97, 1); disc(p[0], p[1], 3, 198, 228, 154, 0.97, 1); }
-for (let i = 0; i < 18; i++) { const p = ricePt(); disc(p[0], p[1], 9.5, 196, 42, 28, 0.97, 1); disc(p[0], p[1], 6, 230, 100, 64, 0.97, 1); disc(p[0] - 2, p[1] - 1.2, 1.5, 250, 226, 170, 1, 1); disc(p[0] + 2.2, p[1] + 1.6, 1.4, 250, 226, 170, 1, 1); }
-for (let i = 0; i < 56; i++) { const p = ricePt(); stamp(p[0], p[1], 4.6, 4.6, rnd() * Math.PI, 234, 128, 46, 0.95); }
-for (let i = 0; i < 12; i++) { const a2 = rnd() * Math.PI * 2; disc(ex + Math.cos(a2) * 158, ey + Math.sin(a2) * 138, 5, 70, 146, 60, 0.9, 1); disc(ex + Math.cos(a2) * 158, ey + Math.sin(a2) * 138, 2.2, 196, 226, 152, 0.9, 1); }
-function cucumber(cx, cy, r2) { disc(cx, cy + 3, r2, 20, 40, 16, 0.35, 4); disc(cx, cy, r2, 46, 104, 44, 1, 1); disc(cx, cy, r2 * 0.82, 138, 188, 104, 1, 1); disc(cx, cy, r2 * 0.6, 206, 232, 168, 1, 1); for (let i = 0; i < 6; i++) { const a2 = i * 1.05 + 0.4; disc(cx + Math.cos(a2) * r2 * 0.34, cy + Math.sin(a2) * r2 * 0.34, 2.2, 240, 246, 210, 0.9, 1); } }
-cucumber(238, 652, 36); cucumber(282, 676, 32); cucumber(252, 706, 30);
-function tomato(cx, cy, r2) { disc(cx, cy + 3, r2, 60, 16, 10, 0.35, 4); disc(cx, cy, r2, 206, 52, 34, 1, 1); disc(cx, cy, r2 * 0.78, 228, 86, 54, 1, 1); for (let i = 0; i < 5; i++) { const a2 = i * 1.26; stamp(cx + Math.cos(a2) * r2 * 0.4, cy + Math.sin(a2) * r2 * 0.4, r2 * 0.3, r2 * 0.16, a2, 240, 120, 84, 0.8); } disc(cx, cy, 3.4, 246, 170, 120, 0.9, 1); }
-tomato(786, 640, 34); tomato(824, 678, 28);
-(function () { const cx = 748, cy = 292; disc(cx, cy + 9, 88, 40, 26, 14, 0.32, 8); for (let y = cy - 94; y < cy + 94; y++) for (let x = cx - 94; x < cx + 94; x++) { const dx = x - cx, dy = y - cy; const th = Math.atan2(dy, dx); const R = 80 + 12 * Math.sin(9 * th + 1) + 6 * Math.sin(17 * th); const d = Math.hypot(dx, dy) / R; if (d > 1) continue; const bump = fb(x * 0.05, y * 0.05); let c = mix3([250, 232, 202], [242, 198, 162], bump * 0.75); if (bump > 0.66) c = mix3(c, [234, 164, 132], 0.55); const crease = Math.abs(Math.sin(th * 4.5 + 0.6)); if (crease < 0.14 && d > 0.25) c = mix3(c, [226, 182, 142], 0.5); const sh = 0.9 + 0.1 * Math.sin(th + 2) + (d > 0.92 ? -0.08 : 0); px(x, y, c[0] * sh, c[1] * sh, c[2] * sh, 1); } disc(cx - 24, cy - 28, 20, 255, 246, 226, 0.5, 12); })();
-(function () { const cx = 292, cy = 306; disc(cx, cy + 4, 40, 30, 50, 20, 0.3, 4); for (let y = cy - 42; y < cy + 42; y++) for (let x = cx - 42; x < cx + 42; x++) { const dx = x - cx, dy = y - cy; if (dy > 6) continue; const d = Math.hypot(dx, dy); if (d > 40) continue; let c = d > 34 ? [66, 140, 52] : [214, 236, 160]; const seg = Math.abs(Math.sin(Math.atan2(dy, dx) * 3)); if (d <= 34 && seg < 0.16) c = [240, 248, 210]; px(x, y, c[0], c[1], c[2], 1); } })();
-ell(838, 772, 66, 52, 16, 10, 8, 0.4, 8); ell(836, 764, 62, 48, 44, 36, 34, 1, 2); ell(836, 762, 52, 40, 178, 36, 22, 1, 2); ell(822, 750, 26, 14, 232, 96, 52, 0.8, 5);
-for (let i = 0; i < 14; i++) disc(836 + (rnd() - 0.5) * 70, 762 + (rnd() - 0.5) * 46, 2.4, 250, 190, 90, 0.8, 1);
-for (let i = 0; i < 22; i++) { const x = 180 + rnd() * 660, y = 886 + rnd() * 16; stamp(x, y, 6, 2.4, rnd() * Math.PI, 226, 182, 96, 0.85); }
-stamp(196, 822, 44, 9, 0.5, 200, 44, 28, 0.95); disc(158, 806, 7, 64, 128, 48, 1, 2);
-stamp(830, 180, 40, 8, -0.4, 200, 44, 28, 0.9); disc(864, 168, 6, 64, 128, 48, 1, 2);
-for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const g = Math.exp(-(((x - 250) * (x - 250)) / 300000 + ((y - 140) * (y - 140)) / 220000)); if (g > 0.02) px(x, y, 255, 196, 110, g * 0.16); }
-function steam(x0, y0, phase, hgt) { for (let i = 0; i <= 34; i++) { const t = i / 34; const x = x0 + Math.sin(t * 5.2 + phase) * 26 * t; const y = y0 - t * hgt; disc(x, y, 9 + t * 30, 255, 250, 240, 0.16 * (1 - t * 0.5), 14 + t * 22); } }
-steam(462, 372, 0.6, 220); steam(536, 360, 2.4, 250); steam(604, 384, 4.1, 200);
-const GL = { A: [14, 17, 17, 31, 17, 17, 17], C: [14, 17, 16, 16, 16, 17, 14], D: [28, 18, 17, 17, 17, 18, 28], E: [31, 16, 16, 30, 16, 16, 31], F: [31, 16, 16, 30, 16, 16, 16], G: [14, 17, 16, 23, 17, 17, 15], H: [17, 17, 17, 31, 17, 17, 17], I: [14, 4, 4, 4, 4, 4, 14], M: [17, 27, 21, 21, 17, 17, 17], N: [17, 25, 21, 19, 17, 17, 17], O: [14, 17, 17, 17, 17, 17, 14], R: [30, 17, 17, 30, 20, 18, 17], S: [15, 16, 16, 14, 1, 1, 30], T: [31, 4, 4, 4, 4, 4, 4], U: [17, 17, 17, 17, 17, 17, 14], W: [17, 17, 17, 21, 21, 27, 17], Y: [17, 17, 10, 4, 4, 4, 4], "'": [4, 4, 8, 0, 0, 0, 0], "-": [0, 0, 0, 14, 0, 0, 0], " ": [0, 0, 0, 0, 0, 0, 0] };
-function caption(txt, cy, sc, r, g, b) { const wdt = txt.length * (5 * sc + sc * 1.4); for (let pass = 0; pass < 2; pass++) { let x = (W - wdt) / 2; for (const ch of txt) { const gl = GL[ch] || GL[" "]; for (let row = 0; row < 7; row++) for (let col = 0; col < 5; col++) { if (((gl[row] >> (4 - col)) & 1) === 1) { for (let yy = 0; yy < sc; yy++) for (let xx = 0; xx < sc; xx++) { if (pass === 0) px(x + col * sc + xx + 2, cy + row * sc + yy + 2, 10, 6, 3, 0.55); else px(x + col * sc + xx, cy + row * sc + yy, r, g, b, 0.95); } } } x += 5 * sc + sc * 1.4; } } }
-caption("THE MORNING THE EGG WAS ENOUGH", 912, 4, 248, 234, 202);
-caption("ONE EGG - YESTERDAY'S RICE - DAWN", 956, 3, 232, 214, 176);
-for (let i = 0; i < buf.length; i += 4) { for (let k = 0; k < 3; k++) buf[i + k] = Math.min(255, Math.round(buf[i + k] / 5) * 5); }
-const raw = Buffer.alloc(H * (1 + W * 4));
-for (let y = 0; y < H; y++) { raw[y * (1 + W * 4)] = 0; Buffer.from(buf.buffer, y * W * 4, W * 4).copy(raw, y * (1 + W * 4) + 1); }
-const crcTable = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
-function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
-function chunk(type, data) { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type, "ascii"), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, crc]); }
-const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 6;
-const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
-const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output"; mkdirSync(outDir, { recursive: true }); writeFileSync(outDir + "/entry.png", png);
+import { deflateSync as pagiZip } from "node:zlib";
+import { mkdirSync as pagiMk, writeFileSync as pagiWr } from "node:fs";
+
+const SS = 2048;
+const OUT = 1024;
+const buf = new Uint8ClampedArray(SS * SS * 4);
+
+let seed = 20261206;
+function rnd(): number {
+  seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+function rr(a: number, b: number): number { return a + rnd() * (b - a); }
+
+type RGB = [number, number, number];
+function px(x: number, y: number, c: RGB, a = 1): void {
+  const ix = x | 0, iy = y | 0;
+  if (ix < 0 || iy < 0 || ix >= SS || iy >= SS) return;
+  const i = (iy * SS + ix) * 4;
+  if (a >= 1) { buf[i] = c[0]; buf[i + 1] = c[1]; buf[i + 2] = c[2]; buf[i + 3] = 255; return; }
+  buf[i] = buf[i] * (1 - a) + c[0] * a;
+  buf[i + 1] = buf[i + 1] * (1 - a) + c[1] * a;
+  buf[i + 2] = buf[i + 2] * (1 - a) + c[2] * a;
+  buf[i + 3] = 255;
+}
+function mix(a: RGB, b: RGB, t: number): RGB {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+function disc(cx: number, cy: number, r: number, c: RGB, a = 1): void {
+  const x0 = Math.max(0, (cx - r) | 0), x1 = Math.min(SS - 1, (cx + r) | 0);
+  const y0 = Math.max(0, (cy - r) | 0), y1 = Math.min(SS - 1, (cy + r) | 0);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const dx = x - cx, dy = y - cy;
+    if (dx * dx + dy * dy <= r * r) px(x, y, c, a);
+  }
+}
+function softDisc(cx: number, cy: number, r: number, c: RGB, aMax: number): void {
+  const x0 = Math.max(0, (cx - r) | 0), x1 = Math.min(SS - 1, (cx + r) | 0);
+  const y0 = Math.max(0, (cy - r) | 0), y1 = Math.min(SS - 1, (cy + r) | 0);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const dx = x - cx, dy = y - cy;
+    const d = Math.sqrt(dx * dx + dy * dy) / r;
+    if (d < 1) px(x, y, c, aMax * (1 - d) * (1 - d));
+  }
+}
+function ellipse(cx: number, cy: number, rx: number, ry: number, c: RGB, a = 1): void {
+  const x0 = Math.max(0, (cx - rx) | 0), x1 = Math.min(SS - 1, (cx + rx) | 0);
+  const y0 = Math.max(0, (cy - ry) | 0), y1 = Math.min(SS - 1, (cy + ry) | 0);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const dx = (x - cx) / rx, dy = (y - cy) / ry;
+    if (dx * dx + dy * dy <= 1) px(x, y, c, a);
+  }
+}
+function grain(cx: number, cy: number, len: number, wid: number, ang: number, c: RGB): void {
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const R = len;
+  const x0 = Math.max(0, (cx - R) | 0), x1 = Math.min(SS - 1, (cx + R) | 0);
+  const y0 = Math.max(0, (cy - R) | 0), y1 = Math.min(SS - 1, (cy + R) | 0);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const dx = x - cx, dy = y - cy;
+    const u = (dx * ca + dy * sa) / len, v = (-dx * sa + dy * ca) / wid;
+    if (u * u + v * v <= 1) px(x, y, c, 1);
+  }
+}
+
+const crcTable = new Int32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+  crcTable[n] = c;
+}
+function crc32(data: Uint8Array): number {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < data.length; i++) c = crcTable[(c ^ data[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function chunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+  return out;
+}
+function paeth(a: number, b: number, c: number): number {
+  const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+function encodePng(rgb: Uint8Array, w: number, h: number): Uint8Array {
+  const stride = w * 3;
+  const raw = new Uint8Array(h * (stride + 1));
+  const cand = new Uint8Array(stride);
+  for (let y = 0; y < h; y++) {
+    const row = rgb.subarray(y * stride, (y + 1) * stride);
+    const up = y > 0 ? rgb.subarray((y - 1) * stride, y * stride) : null;
+    let bestF = 0, bestScore = Infinity;
+    let best = new Uint8Array(stride);
+    for (let f = 0; f < 5; f++) {
+      let score = 0;
+      for (let i = 0; i < stride; i++) {
+        const left = i >= 3 ? row[i - 3] : 0;
+        const u = up ? up[i] : 0;
+        const ul = up && i >= 3 ? up[i - 3] : 0;
+        let pred = 0;
+        if (f === 1) pred = left; else if (f === 2) pred = u;
+        else if (f === 3) pred = (left + u) >> 1; else if (f === 4) pred = paeth(left, u, ul);
+        const v = (row[i] - pred) & 0xFF;
+        cand[i] = v;
+        score += v < 128 ? v : 256 - v;
+      }
+      if (score < bestScore) { bestScore = score; bestF = f; best = cand.slice(); }
+    }
+    raw[y * (stride + 1)] = bestF;
+    raw.set(best, y * (stride + 1) + 1);
+  }
+  const ihdr = new Uint8Array(13);
+  const dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, w); dv.setUint32(4, h);
+  ihdr[8] = 8; ihdr[9] = 2;
+  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const idat = pagiZip(raw, { level: 9 });
+  const parts = [sig, chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", new Uint8Array(0))];
+  let total = 0; for (const p of parts) total += p.length;
+  const out = new Uint8Array(total);
+  let off = 0; for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+
+const FONT: Record<string, string[]> = {
+  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+  G: ["01110", "10001", "10000", "10111", "10001", "10001", "01111"],
+  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+  F: ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+  V: ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  I: ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+  C: ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
+  D: ["11100", "10010", "10001", "10001", "10001", "10010", "11100"],
+  ".": ["00000", "00000", "00000", "01110", "01110", "00000", "00000"],
+  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+};
+function drawText(text: string, cx: number, cy: number, scale: number, c: RGB): void {
+  const adv = 5 * scale + Math.round(scale * 1.6);
+  const w = text.length * adv - Math.round(scale * 1.6);
+  let x = cx - w / 2;
+  for (const ch of text) {
+    const g = FONT[ch] ?? FONT[" "];
+    for (let row = 0; row < 7; row++) for (let col = 0; col < 5; col++) {
+      if (g[row][col] === "1") {
+        for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) {
+          px(x + col * scale + dx, cy + row * scale + dy, c, 1);
+        }
+      }
+    }
+    x += adv;
+  }
+}
+
+function scene(): void {
+  const top: RGB = [46, 29, 19], bot: RGB = [20, 12, 8];
+  for (let y = 0; y < SS; y++) {
+    const c = mix(top, bot, y / SS);
+    for (let x = 0; x < SS; x++) px(x, y, c, 1);
+  }
+  for (let p = 1; p < 6; p++) {
+    const y = p * 340 + ((p * 37) % 23);
+    for (let x = 0; x < SS; x++) { px(x, y, [12, 7, 5], 0.55); px(x, y + 1, [12, 7, 5], 0.35); }
+  }
+  for (let i = 0; i < 2600; i++) {
+    const x = rr(0, SS), y = rr(0, SS);
+    px(x, y, rnd() < 0.5 ? [58, 38, 24] : [30, 19, 12], 0.5);
+  }
+  softDisc(740, 600, 1300, [255, 214, 140], 0.16);
+
+  const PCX = 1024, PCY = 985;
+  softDisc(PCX + 40, PCY + 70, 880, [0, 0, 0], 0.5);
+  disc(PCX, PCY, 825, [216, 203, 178]);
+  disc(PCX, PCY, 795, [238, 228, 208]);
+  disc(PCX, PCY, 665, [243, 235, 218]);
+  softDisc(PCX - 260, PCY - 280, 560, [255, 252, 244], 0.35);
+  softDisc(PCX + 320, PCY + 340, 520, [196, 178, 148], 0.3);
+  for (let i = 0; i < 90; i++) {
+    const a = rr(0, Math.PI * 2), r = rr(690, 780);
+    px(PCX + Math.cos(a) * r, PCY + Math.sin(a) * r, [205, 190, 160], 0.8);
+  }
+
+  const RCX = 1024, RCY = 1015, RRX = 655, RRY = 562;
+  ellipse(RCX, RCY + 26, RRX, RRY, [110, 66, 26]);
+  ellipse(RCX, RCY, RRX, RRY, [138, 90, 40]);
+  const grainCols: RGB[] = [[214, 152, 74], [194, 130, 56], [230, 176, 92], [172, 112, 48], [240, 192, 112], [186, 122, 52]];
+  for (let i = 0; i < 5600; i++) {
+    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd());
+    const x = RCX + Math.cos(a) * rad * RRX * 0.99;
+    const y = RCY + Math.sin(a) * rad * RRY * 0.99 - (1 - rad) * 26;
+    let c = grainCols[(rnd() * grainCols.length) | 0];
+    const shade = 1 - rad * 0.22 + Math.max(0, 0.16 - Math.hypot(x - 700, y - 560) / 9000);
+    c = [Math.min(255, c[0] * shade), Math.min(255, c[1] * shade), Math.min(255, c[2] * shade)];
+    grain(x, y, rr(13, 24), rr(4.2, 6.4), rr(0, Math.PI), c);
+  }
+  for (let i = 0; i < 64; i++) {
+    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd()) * 0.94;
+    const x = RCX + Math.cos(a) * rad * RRX, y = RCY + Math.sin(a) * rad * RRY;
+    disc(x, y, rr(7, 11), [86, 148, 62]); disc(x - 2, y - 2, 3, [150, 205, 110]);
+  }
+  for (let i = 0; i < 150; i++) {
+    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd()) * 0.95;
+    grain(RCX + Math.cos(a) * rad * RRX, RCY + Math.sin(a) * rad * RRY, rr(6, 10), rr(4, 6), rr(0, Math.PI), [224, 122, 42]);
+  }
+  for (let i = 0; i < 130; i++) {
+    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd()) * 0.95;
+    const x = RCX + Math.cos(a) * rad * RRX, y = RCY + Math.sin(a) * rad * RRY;
+    disc(x, y, rr(6, 9), [96, 168, 74]); disc(x, y, rr(3, 4.5), [196, 226, 160]);
+  }
+  for (let i = 0; i < 30; i++) {
+    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd()) * 0.92;
+    const x = RCX + Math.cos(a) * rad * RRX, y = RCY + Math.sin(a) * rad * RRY;
+    disc(x, y, rr(7, 10), [196, 44, 32]); disc(x, y, rr(3.5, 5), [240, 150, 120]);
+  }
+
+  softDisc(760, 720, 620, [255, 214, 140], 0.13);
+  softDisc(1330, 1330, 560, [70, 38, 14], 0.16);
+  for (let i = 0; i < 5; i++) {
+    const x = 520 + i * 54, y = 1408 + Math.abs(i - 2) * 18;
+    ellipse(x + 5, y + 8, 60, 48, [70, 110, 52]);
+    ellipse(x, y, 60, 48, [168, 205, 128]);
+    ellipse(x, y, 46, 36, [208, 233, 172]);
+    ellipse(x, y, 30, 22, [222, 240, 190]);
+  }
+  const tomato: Array<[number, number, number]> = [[1488, 1268, 0.5], [1552, 1348, 1.1], [1442, 1352, -0.2]];
+  for (const [tx, ty, ta] of tomato) {
+    softDisc(tx + 6, ty + 10, 74, [0, 0, 0], 0.3);
+    for (let y = ty - 78; y <= ty + 78; y++) for (let x = tx - 78; x <= tx + 78; x++) {
+      const dx = x - tx, dy = y - ty;
+      const d = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx) - ta;
+      if (d <= 74 && Math.abs(((ang + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 1.15) {
+        px(x, y, d > 62 ? [178, 38, 28] : [224, 74, 52], 1);
+      }
+    }
+    disc(tx + 14, ty + 8, 7, [246, 170, 140]); disc(tx - 12, ty + 20, 6, [246, 170, 140]);
+  }
+
+  const ECX = 1024, ECY = 905;
+  softDisc(ECX + 26, ECY + 52, 500, [80, 44, 14], 0.5);
+  const whiteR = (th: number): number =>
+    458 * (1 + 0.1 * Math.sin(3 * th + 1.3) + 0.065 * Math.sin(5 * th + 0.5) + 0.05 * Math.sin(8 * th + 2.1) + 0.055 * Math.sin(2 * th + 4.0));
+  for (let y = ECY - 520; y <= ECY + 520; y++) for (let x = ECX - 520; x <= ECX + 520; x++) {
+    const dx = x - ECX, dy = y - ECY;
+    const d = Math.hypot(dx, dy);
+    const r = whiteR(Math.atan2(dy, dx));
+    if (d <= r) {
+      const t = d / r;
+      let c = mix([253, 250, 242], [243, 233, 210], Math.max(0, (t - 0.7) / 0.3));
+      if (t > 0.9 && rnd() < 0.55) c = mix(c, [196, 138, 70], 0.7 * (0.4 + 0.6 * Math.abs(Math.sin(Math.atan2(dy, dx) * 3 + 1.0))));
+      if (t > 0.975) c = mix(c, [214, 170, 110], 0.3);
+      px(x, y, c, 1);
+    }
+  }
+  softDisc(ECX - 150, ECY - 170, 300, [255, 255, 255], 0.5);
+  for (let i = 0; i < 26; i++) {
+    const a = rr(0, Math.PI * 2), rad = rr(238, 330);
+    disc(ECX + Math.cos(a) * rad, ECY + Math.sin(a) * rad * 0.92, rr(5, 11), [238, 226, 196], 0.85);
+  }
+
+  const YCX = 1024, YCY = 892, YR = 222;
+  const yolkR = (th: number): number => YR * (1 + 0.028 * Math.sin(4 * th + 0.7) + 0.02 * Math.sin(7 * th + 2.0));
+  for (let y = YCY - YR - 12; y <= YCY + YR + 12; y++) for (let x = YCX - YR - 12; x <= YCX + YR + 12; x++) {
+    const dx = x - YCX, dy = y - YCY;
+    const d = Math.hypot(dx, dy) / yolkR(Math.atan2(dy, dx));
+    if (d <= 1) {
+      let c = d < 0.45 ? mix([255, 198, 66], [250, 160, 28], d / 0.45) : mix([250, 160, 28], [210, 102, 6], (d - 0.45) / 0.55);
+      if (d > 0.9) c = mix(c, [178, 84, 4], (d - 0.9) * 4.5);
+      const lx = (x - (YCX - 70)) / YR, ly = (y - (YCY - 80)) / YR;
+      const gl = Math.max(0, 1 - Math.hypot(lx, ly) * 1.6);
+      c = mix(c, [255, 226, 140], gl * 0.45);
+      px(x, y, c, 1);
+    }
+  }
+  softDisc(YCX - 72, YCY - 84, 96, [255, 255, 255], 0.42);
+  ellipse(YCX - 84, YCY - 94, 30, 20, [255, 255, 255], 0.8);
+  disc(YCX - 40, YCY - 122, 11, [255, 255, 255], 0.6);
+
+  for (let s = 0; s <= 1.0001; s += 0.01) {
+    const x = 1172 + 128 * s + 34 * Math.sin(s * 3.1);
+    const y = 1016 + 258 * s;
+    const r = 15 + 13 * Math.sin(Math.min(1, s * 1.15) * Math.PI) + 9 * Math.max(0, s - 0.86) * 7;
+    disc(x, y, r, mix([252, 170, 34], [236, 132, 14], s));
+    disc(x - r * 0.35, y - r * 0.3, Math.max(2.5, r * 0.32), [255, 214, 120], 0.8);
+  }
+  disc(1318, 1292, 30, [242, 140, 16]);
+  disc(1308, 1282, 11, [255, 210, 110], 0.9);
+  for (let y = 1238; y <= 1346; y++) for (let x = 1180; x <= 1446; x++) {
+    const dx = x - 1312, dy = (y - 1292) * 2.4;
+    const d = Math.hypot(dx, dy) / (118 * (1 + 0.14 * Math.sin(3 * Math.atan2(dy, dx) + 1.0)));
+    if (d <= 1) px(x, y, mix([248, 156, 24], [230, 120, 10], d), 1);
+  }
+  ellipse(1268, 1274, 52, 15, [255, 196, 86], 0.8);
+  for (let s = 0; s <= 1; s += 0.06) {
+    disc(1140 + 34 * s, 990 + 34 * s, 15 - 7 * s, [186, 94, 4]);
+  }
+  disc(1146, 994, 8, [255, 220, 140], 0.95);
+  disc(1236, 1148, 13, [248, 158, 24]);
+  disc(1232, 1142, 5, [255, 216, 130], 0.9);
+
+  for (let i = 0; i < 46; i++) {
+    const a = rr(0, Math.PI * 2), rad = rr(240, 400);
+    grain(ECX + Math.cos(a) * rad, ECY + Math.sin(a) * rad * 0.9, rr(7, 12), rr(3, 4.5), rr(0, Math.PI), [150, 96, 40]);
+  }
+  for (let i = 0; i < 34; i++) {
+    const a = rr(0, Math.PI * 2), rad = rr(250, 410);
+    disc(ECX + Math.cos(a) * rad, ECY + Math.sin(a) * rad * 0.9, rr(3.5, 5.5), [198, 52, 36]);
+  }
+  for (let i = 0; i < 240; i++) {
+    const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd());
+    softDisc(RCX + Math.cos(a) * rad * RRX, RCY + Math.sin(a) * rad * RRY, rr(3, 7), [255, 244, 210], 0.28);
+  }
+
+  const steamX = [872, 1018, 1162, 1296];
+  for (let k = 0; k < steamX.length; k++) {
+    for (let s = 0; s <= 1.0001; s += 0.016) {
+      const y = 770 - 460 * s;
+      const x = steamX[k] + Math.sin(s * 5.6 + k * 1.7) * (24 + 36 * s);
+      softDisc(x, y, 36 + 62 * s, [255, 255, 255], 0.115 * (1 - s * 0.5));
+    }
+  }
+
+  for (let y = 1852; y < SS; y++) for (let x = 0; x < SS; x++) px(x, y, [16, 10, 6], 0.92);
+  for (let x = 0; x < SS; x++) for (let y = 1852; y < 1859; y++) px(x, y, [201, 138, 61], 1);
+  drawText("ONE EGG . LEFTOVER RICE . LEGEND", 1024, 1896, 8, [245, 231, 200]);
+
+  for (let y = 0; y < SS; y++) for (let x = 0; x < SS; x++) {
+    const d = Math.hypot(x - 1024, y - 1000) / 1450;
+    const f = 1 - 0.3 * Math.max(0, Math.min(1, (d - 0.55) / 0.45));
+    const i = (y * SS + x) * 4;
+    buf[i] *= f; buf[i + 1] *= f; buf[i + 2] *= f;
+  }
+}
+
+scene();
+const rgb = new Uint8Array(OUT * OUT * 3);
+for (let y = 0; y < OUT; y++) for (let x = 0; x < OUT; x++) {
+  let r = 0, g = 0, b = 0;
+  for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+    const i = ((y * 2 + dy) * SS + (x * 2 + dx)) * 4;
+    r += buf[i]; g += buf[i + 1]; b += buf[i + 2];
+  }
+  const o = (y * OUT + x) * 3;
+  rgb[o] = r / 4; rgb[o + 1] = g / 4; rgb[o + 2] = b / 4;
+}
+const png = encodePng(rgb, OUT, OUT);
+const dir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
+try {
+  pagiMk(dir, { recursive: true });
+  pagiWr(dir + "/entry.png", png);
+} catch {
+  pagiWr("entry.png", png);
+}
